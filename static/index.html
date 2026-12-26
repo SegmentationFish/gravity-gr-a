@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gr-A World · 实时世界演化</title>
+<style>
+  :root {
+    --bg: #0a0e14;
+    --panel: #111823;
+    --panel-2: #0d141d;
+    --border: #1e2b3a;
+    --text: #dbe7f3;
+    --muted: #7d8ea3;
+    --cyan: #4fd1c5;
+    --blue: #63b3ed;
+    --pink: #f687b3;
+    --green: #68d391;
+    --amber: #f6ad55;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    font-size: 14px;
+  }
+  .app { max-width: 1440px; margin: 0 auto; padding: 18px 22px 30px; }
+  header { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; }
+  header h1 { font-size: 20px; font-weight: 600; margin: 0; letter-spacing: .5px; }
+  header .sub { color: var(--muted); font-size: 12px; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 16px; margin-bottom: 14px;
+  }
+  .controls .label { color: var(--muted); font-size: 12px; margin-right: 4px; }
+  .btn {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 14px; cursor: pointer; font-size: 13px;
+    transition: all .15s;
+  }
+  .btn:hover { border-color: var(--cyan); color: var(--cyan); }
+  .btn.active { border-color: var(--cyan); background: rgba(79, 209, 197, .12); color: var(--cyan); }
+  .btn.primary { background: var(--cyan); color: #06222a; font-weight: 600; border-color: var(--cyan); }
+  .btn.primary:hover { background: #6ee7db; color: #06222a; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  input[type=range] { width: 120px; accent-color: var(--cyan); }
+  .grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, .75fr); gap: 14px; align-items: start; }
+  .grid > .panel { min-width: 0; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px; min-width: 0; overflow: hidden;
+  }
+  .panel h2 {
+    font-size: 13px; font-weight: 600; margin: 0 0 10px; color: var(--text);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .panel h2 span { color: var(--muted); font-weight: 400; font-size: 12px; }
+  canvas#world { width: 100%; aspect-ratio: 1; display: block; border-radius: 8px; background: #070b10; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  .frame-wrap {
+    position: relative; width: 100%; aspect-ratio: 1; border-radius: 8px;
+    background: #070b10; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  }
+  .frame-wrap img { width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; image-rendering: pixelated; display: block; }
+  .frame-wrap .tbadge {
+    position: absolute; left: 10px; top: 10px; background: rgba(6, 12, 18, .78);
+    border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; font-size: 12px; color: var(--cyan);
+    font-family: Consolas, monospace;
+  }
+  #strip { display: flex; gap: 4px; margin-top: 10px; overflow-x: auto; padding-bottom: 4px; min-height: 46px; }
+  #strip img { width: 42px; height: 42px; border-radius: 4px; border: 1px solid var(--border); flex: none; image-rendering: pixelated; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; }
+  .stat .k { color: var(--muted); font-size: 11px; }
+  .stat .v { font-size: 16px; font-weight: 600; margin-top: 3px; font-family: Consolas, monospace; }
+  .progress { height: 8px; background: var(--panel-2); border-radius: 99px; overflow: hidden; margin: 12px 0 10px; border: 1px solid var(--border); }
+  .progress > div { height: 100%; width: 0; background: linear-gradient(90deg, var(--blue), var(--cyan)); transition: width .12s linear; }
+  .kv { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px dashed var(--border); font-size: 12px; }
+  .kv:last-child { border-bottom: none; }
+  .kv span:first-child { color: var(--muted); }
+  .kv span:last-child { font-family: Consolas, monospace; }
+  .final { margin-top: 12px; display: none; }
+  .final img { width: 100%; border-radius: 8px; border: 1px solid var(--cyan); image-rendering: pixelated; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 8px; line-height: 1.6; }
+  @media (max-width: 1080px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Gr-A World</h1>
+    <div class="sub">多星引力场 · 条件扩散 · 实时世界演化</div>
+  </header>
+
+  <div class="controls">
+    <span class="label">指令</span>
+    <button class="btn instr active" data-instr="InferX">InferX</button>
+    <button class="btn instr" data-instr="meme">meme</button>
+    <button class="btn instr" data-instr="mc">mc</button>
+    <span class="label" style="margin-left:10px">CFG</span>
+    <input id="cfg" type="range" min="1" max="5" step="0.5" value="2">
+    <span id="cfgVal" style="font-family:Consolas,monospace;color:var(--cyan)">2.0</span>
+    <button id="run" class="btn primary" style="margin-left:auto">从纯噪声开始生成</button>
+  </div>
+
+  <div class="grid">
+    <section class="panel">
+      <h2>世界演化 <span id="worldInfo"></span></h2>
+      <canvas id="world" width="560" height="560"></canvas>
+      <div class="legend">
+        <span><i style="background:var(--cyan)"></i>InferX 星群</span>
+        <span><i style="background:var(--pink)"></i>meme 星群</span>
+        <span><i style="background:var(--green)"></i>mc 星群</span>
+        <span>亮环 = 当前演化时刻</span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>去噪过程 <span id="frameInfo">等待开始</span></h2>
+      <div class="frame-wrap">
+        <img id="cur" alt="denoise frame">
+        <div class="tbadge" id="tbadge">t = —</div>
+      </div>
+      <div id="strip"></div>
+      <div class="hint">从 x<sub>T</sub> ~ N(0, I) 纯高斯噪声开始，每 8 步推送一帧真实 DDPM 反向采样结果。</div>
+    </section>
+
+    <section class="panel">
+      <h2>状态</h2>
+      <div class="progress"><div id="bar"></div></div>
+      <div class="stats">
+        <div class="stat"><div class="k">当前步 t</div><div class="v" id="stT">—</div></div>
+        <div class="stat"><div class="k">已用时间</div><div class="v" id="stTime">—</div></div>
+        <div class="stat"><div class="k">世界物体 K</div><div class="v" id="stK">—</div></div>
+        <div class="stat"><div class="k">参数量</div><div class="v" id="stParams">—</div></div>
+      </div>
+      <div style="margin-top:12px">
+        <div class="kv"><span>当前指令</span><span id="stInstr">InferX</span></div>
+        <div class="kv"><span>场衰减指数 p</span><span id="stDecay">—</span></div>
+        <div class="kv"><span>物理步 T_phys</span><span id="stPhys">—</span></div>
+        <div class="kv"><span>去噪步数 T</span><span id="stDiff">—</span></div>
+      </div>
+      <div class="final" id="finalWrap">
+        <div class="hint" style="margin-bottom:6px">最终生成结果</div>
+        <img id="finalImg" alt="final">
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+const COLORS = { InferX: '#4fd1c5', meme: '#f687b3', mc: '#68d391' };
+const W = 560, H = 560, PAD = 30;
+const cv = document.getElementById('world');
+const ctx = cv.getContext('2d');
+let world = null, currentInstr = 'InferX', es = null, frames = [], startTs = 0, running = false;
+let liveStars = null, liveFrac = null;
+
+function toXY(p) {
+  return [PAD + (p[0] + 1) / 2 * (W - 2 * PAD), PAD + (p[1] + 1) / 2 * (H - 2 * PAD)];
+}
+
+function fieldColor(v) {
+  const stops = [[10, 16, 24], [18, 62, 86], [40, 140, 150], [160, 214, 160], [246, 224, 94]];
+  const x = Math.max(0, Math.min(1, v)) * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(x)), f = x - i;
+  const a = stops[i], b = stops[i + 1];
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+
+function drawWorld() {
+  ctx.clearRect(0, 0, W, H);
+  if (!world) return;
+  const f = world.field;
+  let mn = Infinity, mx = -Infinity;
+  for (const row of f) for (const v of row) { mn = Math.min(mn, v); mx = Math.max(mx, v); }
+  const span = mx - mn || 1;
+  const off = document.createElement('canvas');
+  off.width = 32; off.height = 32;
+  const octx = off.getContext('2d');
+  const idata = octx.createImageData(32, 32);
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const v = (f[y][x] - mn) / span;
+    const c = fieldColor(v);
+    const k = (y * 32 + x) * 4;
+    idata.data[k] = c[0]; idata.data[k + 1] = c[1]; idata.data[k + 2] = c[2]; idata.data[k + 3] = 255;
+  }
+  octx.putImageData(idata, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(off, PAD - 6, PAD - 6, W - 2 * PAD + 12, H - 2 * PAD + 12);
+
+  ctx.strokeStyle = 'rgba(255,255,255,.08)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(PAD - 6, PAD - 6, W - 2 * PAD + 12, H - 2 * PAD + 12);
+
+  const active = currentInstr;
+  for (const name of world.instructions) {
+    const traj = world.traj[name];
+    const col = COLORS[name];
+    ctx.strokeStyle = col;
+    ctx.globalAlpha = name === active ? 0.95 : 0.28;
+    ctx.lineWidth = name === active ? 2.2 : 1.2;
+    ctx.beginPath();
+    traj.forEach((pos, i) => {
+      const [x, y] = toXY(pos[0]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.globalAlpha = name === active ? 1 : 0.35;
+    ctx.fillStyle = col;
+    traj.forEach((pos) => {
+      const [x, y] = toXY(pos[0]);
+      ctx.beginPath(); ctx.arc(x, y, 2, 0, Math.PI * 2); ctx.fill();
+    });
+  }
+  ctx.globalAlpha = 1;
+
+  const stars = liveStars || world.traj[active][0];
+  const masses = world.params.masses[world.instructions.indexOf(active)];
+  stars.forEach((s, i) => {
+    const [x, y] = toXY(s);
+    const r = 6 + (masses[i] || 0.5) * 3;
+    ctx.beginPath();
+    ctx.arc(x, y, r + 5, 0, Math.PI * 2);
+    ctx.strokeStyle = COLORS[active];
+    ctx.globalAlpha = 0.45;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = COLORS[active];
+    ctx.fill();
+    ctx.fillStyle = '#0a0e14';
+    ctx.font = '10px Consolas';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(i + 1), x, y + 0.5);
+  });
+
+  ctx.fillStyle = 'rgba(219,231,243,.55)';
+  ctx.font = '11px Consolas';
+  ctx.textAlign = 'left';
+  ctx.fillText('势场热力图 + 多体轨迹  [-1, 1]²', PAD, 16);
+}
+
+function setInstr(name) {
+  currentInstr = name;
+  document.querySelectorAll('.instr').forEach(b => b.classList.toggle('active', b.dataset.instr === name));
+  document.getElementById('stInstr').textContent = name;
+  liveStars = null; liveFrac = null;
+  drawWorld();
+}
+
+async function init() {
+  world = await (await fetch('/api/world')).json();
+  document.getElementById('stK').textContent = world.params.K;
+  document.getElementById('stParams').textContent = (world.n_params / 1e6).toFixed(2) + 'M';
+  document.getElementById('stDecay').textContent = world.params.decay;
+  document.getElementById('stPhys').textContent = world.params.T_phys;
+  document.getElementById('stDiff').textContent = world.config.T;
+  document.getElementById('worldInfo').textContent = `${world.instructions.length} 指令 × ${world.params.K} 星`;
+  drawWorld();
+}
+
+function finish(ok) {
+  running = false;
+  document.getElementById('run').disabled = false;
+  document.getElementById('run').textContent = '从纯噪声开始生成';
+  if (ok) {
+    const last = frames[frames.length - 1];
+    if (last) {
+      const img = new Image();
+      img.onload = () => {
+        document.getElementById('finalImg').src = img.src;
+        document.getElementById('finalWrap').style.display = 'block';
+      };
+      img.src = last;
+    }
+    document.getElementById('frameInfo').textContent = '完成';
+  }
+}
+
+function start() {
+  if (running) return;
+  running = true;
+  frames = [];
+  startTs = performance.now();
+  liveStars = null; liveFrac = null;
+  document.getElementById('run').disabled = true;
+  document.getElementById('run').textContent = '演化中…';
+  document.getElementById('strip').innerHTML = '';
+  document.getElementById('finalWrap').style.display = 'none';
+  document.getElementById('frameInfo').textContent = '采样中';
+  document.getElementById('bar').style.width = '0%';
+  document.getElementById('stT').textContent = '—';
+  document.getElementById('stTime').textContent = '0.0s';
+
+  if (es) { es.close(); es = null; }
+  const cfg = document.getElementById('cfg').value;
+  es = new EventSource(`/api/stream?instruction=${encodeURIComponent(currentInstr)}&cfg_scale=${cfg}`);
+  es.addEventListener('frame', (ev) => {
+    const d = JSON.parse(ev.data);
+    liveStars = d.stars;
+    liveFrac = d.frac;
+    drawWorld();
+    const src = 'data:image/png;base64,' + d.img;
+    document.getElementById('cur').src = src;
+    document.getElementById('tbadge').textContent = `t = ${d.t}`;
+    document.getElementById('stT').textContent = d.t;
+    const elapsed = ((performance.now() - startTs) / 1000).toFixed(1);
+    document.getElementById('stTime').textContent = elapsed + 's';
+    const T = world.config.T;
+    document.getElementById('bar').style.width = ((1 - d.frac) * 100).toFixed(1) + '%';
+    const thumb = document.createElement('img');
+    thumb.src = src;
+    document.getElementById('strip').appendChild(thumb);
+    frames.push(src);
+    document.getElementById('strip').scrollLeft = 1e9;
+  });
+  es.addEventListener('done', () => {
+    es.close(); es = null;
+    document.getElementById('bar').style.width = '100%';
+    finish(true);
+  });
+  es.addEventListener('error', () => {
+    if (es) { es.close(); es = null; }
+    document.getElementById('frameInfo').textContent = '连接中断';
+    finish(false);
+  });
+}
+
+document.querySelectorAll('.instr').forEach(b => b.addEventListener('click', () => setInstr(b.dataset.instr)));
+document.getElementById('cfg').addEventListener('input', (e) => {
+  document.getElementById('cfgVal').textContent = Number(e.target.value).toFixed(1);
+});
+document.getElementById('run').addEventListener('click', start);
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+# python
+__pycache__/
+*.py[cod]
+
+# local workspace / notes
+.workbuddy-ai/
+universe/
+universe.zip
+Share an idea.miora
+
+# local datasets and caches
+data/
+
+# training artifacts (keep only the authoritative weights)
+checkpoints/*
+!checkpoints/universe.graw
+!checkpoints/universe.gra
+checkpoints/native*/
+*.pt
+*.log
+*.pid
+*.bak*
+*.tmp
+
+# native build outputs
+native/build/
+*.exe
+*.spv
+*.obj
+*.pdb
+
+# misc
+samples/*.miora
+samples/*.ppm
+
+# local-only data collection / operations scripts
+watchdog.py
+scrape.py
+fetch_data.py
+prepare_dataset.py
+build_corpus_dataset.py

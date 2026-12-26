@@ -1,0 +1,54 @@
+#version 450
+layout(local_size_x = 1) in;
+
+layout(std430, binding = 0) buffer Mu    { float mu[]; };     // [K*2] evolving positions
+layout(std430, binding = 1) buffer Vel   { float vel[]; };    // [K*2] velocities
+layout(std430, binding = 2) buffer Mass  { float m[]; };      // [K]
+layout(std430, binding = 3) buffer Rad   { float r[]; };      // [K]
+layout(std430, binding = 4) buffer Push  { float push[]; };   // [K*2]
+layout(std430, binding = 5) buffer Coup  { float coup[]; };   // [K*K]
+layout(std430, binding = 6) buffer Traj  { float traj[]; };   // [(T+1)*K*2]
+
+layout(push_constant) uniform PC {
+    uint K;
+    uint T;
+    float dt;
+    float dec;
+    float bgx;
+    float bgy;
+    float gravG;
+} pc;
+
+void main() {
+    uint K = pc.K;
+    for (uint i = 0; i < K; i++) {
+        traj[i * 2] = mu[i * 2];
+        traj[i * 2 + 1] = mu[i * 2 + 1];
+    }
+    for (uint step = 0; step < pc.T; step++) {
+        for (uint i = 0; i < K; i++) {
+            float fx = 0.0, fy = 0.0;
+            for (uint j = 0; j < K; j++) {
+                if (j == i) continue;
+                float dx = mu[i * 2] - mu[j * 2];
+                float dy = mu[i * 2 + 1] - mu[j * 2 + 1];
+                float s2 = r[i] * r[i] + r[j] * r[j] + 0.10;
+                float denom = pow(dx * dx + dy * dy + s2, (pc.dec + 1.0) * 0.5);
+                float g = 1.0 / denom;
+                fx += dx * g * m[j] * coup[i * K + j] * pc.gravG;
+                fy += dy * g * m[j] * coup[i * K + j] * pc.gravG;
+            }
+            float ax = (push[i * 2] + fx - 0.25 * vel[i * 2] + pc.bgx) / m[i];
+            float ay = (push[i * 2 + 1] + fy - 0.25 * vel[i * 2 + 1] + pc.bgy) / m[i];
+            vel[i * 2] += pc.dt * ax;
+            vel[i * 2 + 1] += pc.dt * ay;
+        }
+        for (uint i = 0; i < K; i++) {
+            mu[i * 2] += pc.dt * vel[i * 2];
+            mu[i * 2 + 1] += pc.dt * vel[i * 2 + 1];
+            uint base = (step + 1) * K * 2 + i * 2;
+            traj[base] = mu[i * 2];
+            traj[base + 1] = mu[i * 2 + 1];
+        }
+    }
+}
