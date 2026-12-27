@@ -52,7 +52,7 @@ void GraVk::loadWeights(const std::string& dir) {
 
 void GraVk::createPipelines(const std::string& d) {
     pNbody = ctx.createPipeline(d + "/nbody.spv", 7, 28);
-    pRender = ctx.createPipeline(d + "/render.spv", 4, 32);
+    pRender = ctx.createPipeline(d + "/render.spv", 5, 32);
     ctx.registerPipeline(&pNbody);
     ctx.registerPipeline(&pRender);
 }
@@ -87,6 +87,8 @@ void GraVk::prepareWorld(const std::vector<float>& cond) {
     const auto& bg = W.at("world.bg");
     const auto& colorRaw = W.at("world.color");
     const auto& bgRgb = W.at("world.bg_rgb");
+    const auto& thetaRaw = W.at("world.theta");
+    const auto& logPkRaw = W.at("world.log_pk");
     float dec = softplus(W.at("world.log_p")[0]) + 1.0f;
     float gravG = softplus(W.at("world.log_g")[0]);
 
@@ -112,6 +114,7 @@ void GraVk::prepareWorld(const std::vector<float>& cond) {
     std::vector<float> mu(K * 2), vel(K * 2), m(K), r(K), pushM(K * 2), coup(K * K), aniso(K * 2);
     bodyA.assign(K * 4, 0.0f);
     bodyB.assign(K * 4, 0.0f);
+    bodyC.assign(K * 4, 0.0f);
     for (int i = 0; i < K; i++) {
         blend2(mu0, i, mu[i * 2], mu[i * 2 + 1]);
         blend2(v0, i, vel[i * 2], vel[i * 2 + 1]);
@@ -124,6 +127,8 @@ void GraVk::prepareWorld(const std::vector<float>& cond) {
         r[i] = softplus(blend1(logr, i)) + 0.15f;
         float col[3];
         blend3(colorRaw, i, col);
+        float theta = blend1(thetaRaw, i);
+        float gamma = softplus(blend1(logPkRaw, i)) + 1.0f;
         bodyA[i * 4 + 0] = m[i];
         bodyA[i * 4 + 1] = r[i];
         bodyA[i * 4 + 2] = aniso[i * 2];
@@ -131,7 +136,8 @@ void GraVk::prepareWorld(const std::vector<float>& cond) {
         bodyB[i * 4 + 0] = std::max(-1.0f, std::min(1.0f, col[0]));
         bodyB[i * 4 + 1] = std::max(-1.0f, std::min(1.0f, col[1]));
         bodyB[i * 4 + 2] = std::max(-1.0f, std::min(1.0f, col[2]));
-        bodyB[i * 4 + 3] = 0.0f;
+        bodyB[i * 4 + 3] = theta;
+        bodyC[i * 4 + 0] = gamma;
     }
     for (int i = 0; i < K; i++)
         for (int j = 0; j < K; j++)
@@ -170,19 +176,21 @@ void GraVk::render(const std::vector<float>& cond, std::vector<float>& img) {
     GpuBuffer bMus = ctx.createBuffer(K * 2 * 4);
     GpuBuffer bBA = ctx.createBuffer(K * 4 * 4);
     GpuBuffer bBB = ctx.createBuffer(K * 4 * 4);
+    GpuBuffer bBC = ctx.createBuffer(K * 4 * 4);
     GpuBuffer bImg = ctx.createBuffer((size_t)size * size * 3 * 4);
     ctx.upload(bMus, mus.data(), mus.size() * 4);
     ctx.upload(bBA, bodyA.data(), bodyA.size() * 4);
     ctx.upload(bBB, bodyB.data(), bodyB.size() * 4);
+    ctx.upload(bBC, bodyC.data(), bodyC.size() * 4);
 
-    struct RenderPC { int K; int S; float dec; float bgr; float bgg; float bgb; float p0; float p1; };
-    RenderPC rpc{K, size, rdec, bgr, bgg, bgb, 0.0f, 0.0f};
-    ctx.dispatch(pRender, {&bMus, &bBA, &bBB, &bImg}, &rpc,
+    struct RenderPC { int K; int S; float bgr; float bgg; float bgb; float p0; float p1; float p2; };
+    RenderPC rpc{K, size, bgr, bgg, bgb, 0.0f, 0.0f, 0.0f};
+    ctx.dispatch(pRender, {&bMus, &bBA, &bBB, &bBC, &bImg}, &rpc,
                  (uint32_t)((size + 7) / 8), (uint32_t)((size + 7) / 8));
     img.resize((size_t)size * size * 3);
     ctx.download(bImg, img.data(), img.size() * 4);
     ctx.destroyBuffer(bMus); ctx.destroyBuffer(bBA); ctx.destroyBuffer(bBB);
-    ctx.destroyBuffer(bImg);
+    ctx.destroyBuffer(bBC); ctx.destroyBuffer(bImg);
 }
 
 void GraVk::shutdown() {

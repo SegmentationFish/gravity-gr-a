@@ -25,24 +25,26 @@ GrA 用可微的 N 体引力世界生成图像，**完全不含神经网络**：
 | `bg` | (2) | 背景力 |
 | `bg_rgb` | (3) | 背景颜色 |
 | `log_g` | 标量 | 引力常数（`softplus`） |
+| `theta` | (M, K) | 每个天体的椭圆旋转角 |
+| `log_pk` | (M, K) | 每个天体的势场陡度（`γ_k = softplus + 1`） |
 
-取 `M = 32` 个 tag、`K = 48` 个天体时共 **22,279 个物理参数**——完整权重文件约 90 KB float32。
+取 `M = 64` 个 tag、`K = 128` 个天体时共 **139,271 个物理参数**——完整权重文件约 545 KB float32。
 
 ### 生成
 
 1. **tag 混合**——多热条件向量 `cond`（长度 M）按权重混合各 tag 的参数行：`θ = Σ_t ŵ_t θ_t`，`ŵ = cond / Σ cond`。
 2. **N 体演化**——在引力作用下显式演化 `T_phys = 8` 步（`G = softplus(log_g)`）：
    `a_i = (push_i + G · Σ_{j≠i} coup_ij · m_j · (μ_i − μ_j) / (|μ_i − μ_j|² + r_i² + r_j² + 0.1)^((γ+1)/2) − 0.25·v_i + bg) / m_i`。
-3. **解析渲染**——每个像素 `p` 得到各天体的引力权重
-   `w_k(p) = m_k · (1 + |(p − μ_k) ⊙ a_k|² / s_k²)^(−γ/2)`，`s_k = 0.5·r_k + 0.06`，
-   再与权重为 `0.3` 的背景伪天体一起归一化：
+3. **自定义几何的解析渲染**——每个像素 `p` 得到各天体的引力权重
+   `w_k(p) = m_k · (1 + |R(−θ_k)(p − μ_k) ⊙ a_k|² / s_k²)^(−γ_k/2)`，`s_k = 0.25·r_k + 0.03`，`γ_k = softplus(log_pk_k) + 1`，
+   其中 `R(−θ_k)` 按天体自身的旋转角旋转像素偏移，`a_k` 按轴拉伸椭圆。再与权重为 `0.3` 的背景伪天体一起归一化：
    `I(p) = Σ_k (w_k / denom) · clamp(c_k, −1, 1) + 0.3/denom · clamp(c_bg, −1, 1)`，`denom = 0.3 + Σ_k w_k`。
 
 `render(cond, frames=True)` 返回全部 `T_phys + 1` 个演化帧，可以直接看到图像随天体运动逐步形成。
 
 ### 训练
 
-训练直接用梯度下降拟合这些物理参数：`render(cond)` 与目标图像的像素 MSE，加物理正则（天体互斥、推力/速度/质量/半径/颜色有界）。天体初始铺在覆盖整幅图的规则网格上，颜色用目标图像在各天体网格位置处采样得到的平均色热启动，因此第一次渲染就带有粗略的颜色布局。颜色 clamp 到 `[-1, 1]` 并使用 4 倍学习率；使用参数 EMA、cosine 学习率衰减与可续训状态。全过程不涉及任何神经网络。
+训练直接用梯度下降拟合这些物理参数：`render(cond)` 与目标图像的像素 MSE，加物理正则（天体互斥、推力/速度/质量/半径/颜色/旋转/陡度有界）。天体初始铺在覆盖整幅图的 16×8 密集网格上，颜色用目标图像在各天体网格位置处采样得到的平均色热启动，因此第一次渲染就带有粗略的颜色布局。颜色 clamp 到 `[-1, 1]` 并使用 4 倍学习率；使用参数 EMA、cosine 学习率衰减与可续训状态。全过程不涉及任何神经网络。
 
 ```bash
 python train.py --steps 4000 --batch 16 --lr 2e-3
@@ -53,7 +55,7 @@ python train.py --resume --steps 4000
 
 ## 多 tag 条件
 
-`config.TAGS` 定义 32 个 tag：`InferX`、`meme`、`mc` 三个主指令 tag，以及 `cat_ears`、`cat_tail`、`cat_girl`、`animal_ears`、`1girl`、`solo`、`long_hair`、`smile`、`blush`、`bed`、`phone`、`pillow`、`indoors`、`window`、`minecraft`、`scenery`、`landscape`、`outdoors`、`sky`、`cherry_blossoms`、`flower`、`tree`、`sunset`、`night`、`water`、`mountain`、`building`、`food`、`illustration` 等内容 tag。
+`config.TAGS` 定义 64 个 tag：`InferX`、`meme`、`mc` 三个主指令 tag，以及 61 个内容 tag——`cat_ears`、`cat_tail`、`cat_girl`、`animal_ears`、`tail`、`1girl`、`1boy`、`solo`、`multiple_girls`、`long_hair`、`short_hair`、`blush`、`smile`、`open_mouth`、`closed_mouth`、`closed_eyes`、`looking_at_viewer`、`blue_eyes`、`red_eyes`、`green_eyes`、`purple_eyes`、`yellow_eyes`、`black_hair`、`blonde_hair`、`brown_hair`、`pink_hair`、`grey_hair`、`shirt`、`long_sleeves`、`dress`、`skirt`、`jacket`、`gloves`、`hat`、`ribbon`、`bow`、`hair_ornament`、`frills`、`bed`、`phone`、`pillow`、`indoors`、`window`、`holding`、`food`、`simple_background`、`white_background`、`minecraft`、`scenery`、`landscape`、`outdoors`、`sky`、`cherry_blossoms`、`flower`、`tree`、`sunset`、`night`、`water`、`mountain`、`building`、`illustration`。
 
 ```bash
 python generate.py --all                          # InferX / meme / mc 的默认 tag 集
@@ -89,7 +91,7 @@ python -m gra.weights to-native checkpoints/universe.graw checkpoints/native
 `native/` 用 C++/Vulkan 实现完整推理路径，只有两个 compute shader：
 
 - `nbody.comp` —— K 个天体的 `T_phys` 步 N 体演化；
-- `render.comp` —— 逐像素计算引力权重、混合颜色并叠加背景色。
+- `render.comp` —— 逐像素计算引力权重（含每体半径、各向异性椭圆、旋转角与势场陡度）、混合颜色并叠加背景色（5 个存储缓冲）。
 
 多 tag 条件在 host 端混合各 tag 的天体参数与颜色后下发。后端中不存在任何神经网络 shader（conv / GroupNorm / FiLM 已全部移除）。
 
@@ -152,7 +154,7 @@ python train.py --steps 4000 --batch 16 --lr 2e-3
 
 ## 已知限制
 
-- 64×64 分辨率；每张图是 `K=48` 个引力色斑的混合，细节表达能力有限。
+- 64×64 分辨率；每张图是 `K=128` 个引力颜色椭圆的混合，细节表达能力仍然有限。
 - 多 tag 组合依赖各 tag 天体参数的线性混合，未见组合只能通过该混合泛化。
 - Vulkan 后端实现渲染；参数拟合在 Python/PyTorch 自动微分侧完成。
 

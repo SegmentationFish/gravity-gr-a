@@ -174,7 +174,8 @@ def main():
         st = torch.load(STATE_FILE, map_location="cpu", weights_only=False)
         cfg = st.get("config", {})
         if (cfg.get("tags") != TAGS or cfg.get("K") != N_BODIES
-                or "color" not in st.get("world", {}) or "log_g" not in st.get("world", {})):
+                or "color" not in st.get("world", {}) or "log_g" not in st.get("world", {})
+                or "theta" not in st.get("world", {}) or "log_pk" not in st.get("world", {})):
             print("train_state.pt uses an older architecture; ignoring it", flush=True)
         else:
             world.load_state_dict(st["world"])
@@ -187,6 +188,25 @@ def main():
             resumed = True
             print(f"resumed state: step={step} trained={trained:.0f}s "
                   f"({trained / 3600:.2f}h) loss={st.get('last_loss')}", flush=True)
+    if args.resume and not resumed and WORLD_FILE.exists():
+        # Fallback when train_state.pt is missing: resume from the last saved weights.
+        ckpt = torch.load(WORLD_FILE, map_location="cpu", weights_only=False)
+        cfg = ckpt.get("config", {})
+        objs = (ckpt.get("world") or {}).get("objects") or {}
+        if (cfg.get("tags") == TAGS and cfg.get("K") == N_BODIES
+                and "color" in objs and "log_g" in objs
+                and "theta" in objs and "log_pk" in objs):
+            world.load_state_dict(objs)
+            ema = {k: v.detach().clone() for k, v in world.state_dict().items()}
+            try:
+                from gra.weights import read_graw
+                _, meta = read_graw(GRAW_FILE, verify=False)
+                trained = float((meta.get("train") or {}).get("trained_seconds", 0.0))
+            except Exception:
+                trained = 0.0
+            resumed = True
+            print(f"resumed weights from {WORLD_FILE} (no train_state.pt), "
+                  f"trained_so_far={trained:.0f}s", flush=True)
     if not resumed:
         if warm_start(world, dataset):
             ema = {k: v.detach().clone() for k, v in world.state_dict().items()}

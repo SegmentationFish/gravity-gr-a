@@ -23,7 +23,8 @@ public:
     std::vector<float> traj;   // [(T_phys+1) * K * 2] rollout positions after prepareWorld
     std::vector<float> mus;    // [K * 2] final positions
     std::vector<float> bodyA;  // [K * 4] (mass, radius, aniso.x, aniso.y)
-    std::vector<float> bodyB;  // [K * 4] (colour.rgb, 0)
+    std::vector<float> bodyB;  // [K * 4] (colour.rgb, rotation theta)
+    std::vector<float> bodyC;  // [K * 4] (gamma, 0, 0, 0)
     float rdec = 2.0f, bgr = 0.0f, bgg = 0.0f, bgb = 0.0f;
 
     void init(const std::string& weightsDir, const std::string& shaderDir);

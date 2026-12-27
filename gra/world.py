@@ -20,23 +20,23 @@ class GrAWorld(nn.Module):
         super().__init__()
         self.size, self.K, self.M = size, K, M
         self.T_phys, self.dt = T_phys, dt
-        # Bodies start on a regular grid covering the image so every region has colour
-        # coverage from step 0; small radii + steep potential give local colour patches.
-        cols = 8
+        # Bodies start on a dense grid covering the image (16x8 for K=128), with small
+        # radii and steep per-body potentials so each body paints a fine local patch.
+        cols = max(4, int(round((K * 2) ** 0.5)))
         rows = max(1, (K + cols - 1) // cols)
-        xs = torch.linspace(-0.82, 0.82, cols)
-        ys = torch.linspace(-0.82, 0.82, rows)
+        xs = torch.linspace(-0.85, 0.85, cols)
+        ys = torch.linspace(-0.85, 0.85, rows)
         gy, gx = torch.meshgrid(ys, xs, indexing="ij")
         base = torch.stack([gx.reshape(-1), gy.reshape(-1)], dim=-1)      # (cols*rows, 2)
         reps = (K + base.shape[0] - 1) // base.shape[0]
         centers = base.repeat(reps, 1)[:K]                                 # (K, 2)
         self.mu0 = nn.Parameter(
-            centers.unsqueeze(0).repeat(M, 1, 1) + torch.randn(M, K, 2) * 0.04
+            centers.unsqueeze(0).repeat(M, 1, 1) + torch.randn(M, K, 2) * 0.025
         )
         self.v0 = nn.Parameter(torch.zeros(M, K, 2))
         self.push = nn.Parameter(torch.randn(M, K, 2) * 0.01)
         self.log_m = nn.Parameter(torch.randn(M, K) * 0.3 + 0.8)
-        self.log_r = nn.Parameter(torch.randn(M, K) * 0.3 - 2.6)
+        self.log_r = nn.Parameter(torch.randn(M, K) * 0.3 - 3.0)
         self.log_p = nn.Parameter(torch.tensor(3.0))
         self.aniso = nn.Parameter(torch.zeros(M, K, 2))
         self.coupling = nn.Parameter(torch.zeros(K, K))
@@ -44,6 +44,8 @@ class GrAWorld(nn.Module):
         self.color = nn.Parameter(torch.randn(M, K, 3) * 0.5)  # per-body emission colour logits
         self.bg_rgb = nn.Parameter(torch.zeros(3))             # background colour logits
         self.log_g = nn.Parameter(torch.tensor(-6.0))          # gravitational constant (softplus)
+        self.theta = nn.Parameter(torch.zeros(M, K))           # per-body ellipse rotation
+        self.log_pk = nn.Parameter(torch.full((M, K), 1.6))    # per-body potential steepness
         self.register_buffer("grid", self._make_grid(size), persistent=False)
 
     @staticmethod
@@ -162,8 +164,11 @@ class GrAWorld(nn.Module):
         return F.grid_sample(x, g, mode="bilinear", padding_mode="border", align_corners=True)
 
     def _render_from_mus(self, mus, mod):
-        """Analytic gravitational rendering: pixel colour = sum of body colours weighted
-        by their gravitational influence, plus a background pseudo-body.
+        """Analytic gravitational rendering with custom per-body geometry.
+
+        Each body k has mass m, radius r, anisotropy a, rotation theta and potential
+        steepness gamma_k. Pixel colour is the gravitational-influence-weighted blend
+        of body colours, plus a background pseudo-body.
 
         mus: (B, K, 2) body positions; returns [B, 3, H, W] in [-1, 1].
         """
@@ -173,12 +178,20 @@ class GrAWorld(nn.Module):
         m = F.softplus(self._blend(self.log_m, w)) + 0.2
         r = F.softplus(self._blend(self.log_r, w)) + 0.15
         aniso = torch.exp(self._blend(self.aniso, w))
-        dec = self.decay()
+        theta = self._blend(self.theta, w)
+        gamma = F.softplus(self._blend(self.log_pk, w)) + 1.0
+        s = r * 0.25 + 0.03                                        # compact patch radius
         grid = self.grid
-        d = (grid.unsqueeze(0).unsqueeze(3) - mus.unsqueeze(1).unsqueeze(1)) * aniso.unsqueeze(1).unsqueeze(1)
-        d2 = d.pow(2).sum(-1)                                       # (B, H, W, K)
-        s = r * 0.5 + 0.06                                          # compact colour patch radius
-        wgt = m.unsqueeze(1).unsqueeze(1) * (1.0 + d2 / s.unsqueeze(1).unsqueeze(1).pow(2)).pow(-dec / 2.0)
+        d = grid.unsqueeze(0).unsqueeze(3) - mus.unsqueeze(1).unsqueeze(1)   # (B, H, W, K, 2)
+        ct = torch.cos(theta)[:, None, None, :]
+        st = torch.sin(theta)[:, None, None, :]
+        dx = d[..., 0] * ct + d[..., 1] * st
+        dy = -d[..., 0] * st + d[..., 1] * ct
+        ax = dx * aniso[:, None, None, :, 0]
+        ay = dy * aniso[:, None, None, :, 1]
+        d2 = ax * ax + ay * ay
+        s2 = s.unsqueeze(1).unsqueeze(1).pow(2)
+        wgt = m.unsqueeze(1).unsqueeze(1) * (1.0 + d2 / s2).pow(-gamma[:, None, None, :] / 2.0)
         denom = self.BG_WEIGHT + wgt.sum(-1, keepdim=True)          # background pseudo-weight
         colors = torch.clamp(self._blend(self.color, w), -1.0, 1.0)  # (B, K, 3)
         bg = torch.clamp(self.bg_rgb, -1.0, 1.0).view(1, 1, 1, 3)
@@ -218,6 +231,8 @@ class GrAWorld(nn.Module):
             + self.log_r.pow(2).mean()
             + 0.5 * self.color.pow(2).mean()
             + 0.5 * self.bg_rgb.pow(2).mean()
+            + 0.05 * self.theta.pow(2).mean()
+            + 0.05 * (self.log_pk - 1.6).pow(2).mean()
         )
         return repel + 0.01 * bound
 

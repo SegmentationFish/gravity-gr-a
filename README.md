@@ -25,24 +25,26 @@ GrA generates images with a differentiable N-body gravitational world and **no n
 | `bg` | (2) | background force |
 | `bg_rgb` | (3) | background colour |
 | `log_g` | scalar | gravitational constant (`softplus`) |
+| `theta` | (M, K) | per-body ellipse rotation angle |
+| `log_pk` | (M, K) | per-body potential steepness (`γ_k = softplus + 1`) |
 
-With `M = 32` tags and `K = 48` bodies this is **22,279 physical parameters** in total — the complete weight file is ~90 KB of float32.
+With `M = 64` tags and `K = 128` bodies this is **139,271 physical parameters** in total — the complete weight file is ~545 KB of float32.
 
 ### Generation
 
 1. **Tag blending** — a multi-hot condition vector `cond` (length M) blends the per-tag parameter rows: `θ = Σ_t ŵ_t θ_t`, `ŵ = cond / Σ cond`.
 2. **N-body rollout** — `T_phys = 8` explicit steps under the gravitational force (`G = softplus(log_g)`):
    `a_i = (push_i + G · Σ_{j≠i} coup_ij · m_j · (μ_i − μ_j) / (|μ_i − μ_j|² + r_i² + r_j² + 0.1)^((γ+1)/2) − 0.25·v_i + bg) / m_i`.
-3. **Analytic rendering** — every pixel `p` receives each body's gravitational weight
-   `w_k(p) = m_k · (1 + |(p − μ_k) ⊙ a_k|² / s_k²)^(−γ/2)`, `s_k = 0.5·r_k + 0.06`,
-   normalized against a background pseudo-body of weight `0.3`:
+3. **Analytic rendering with custom per-body geometry** — every pixel `p` receives each body's gravitational weight
+   `w_k(p) = m_k · (1 + |R(−θ_k)(p − μ_k) ⊙ a_k|² / s_k²)^(−γ_k/2)`, `s_k = 0.25·r_k + 0.03`, `γ_k = softplus(log_pk_k) + 1`,
+   where `R(−θ_k)` rotates the pixel offset by the body's own angle and `a_k` stretches the ellipse per axis. Weights are normalised against a background pseudo-body of weight `0.3`:
    `I(p) = Σ_k (w_k / denom) · clamp(c_k, −1, 1) + 0.3/denom · clamp(c_bg, −1, 1)`, `denom = 0.3 + Σ_k w_k`.
 
 `render(cond, frames=True)` returns all `T_phys + 1` rollout frames, so the formation of the image is directly visible.
 
 ### Training
 
-Training fits the physical parameters directly by gradient descent: pixel MSE between `render(cond)` and the target image, plus a physical regulariser (body repulsion, bounded thrust/velocity/mass/radius/colour). Bodies start on a regular grid covering the image, and their colours are warm-started from the mean target image sampled at each body's grid position, so the very first render already carries the coarse colour layout. Colours are clamped to `[-1, 1]` and optimised with a 4× learning rate; EMA of parameters, cosine learning-rate decay and resumable state are used. No neural network is involved at any stage.
+Training fits the physical parameters directly by gradient descent: pixel MSE between `render(cond)` and the target image, plus a physical regulariser (body repulsion, bounded thrust/velocity/mass/radius/colour/rotation/steepness). Bodies start on a dense 16×8 grid covering the image, and their colours are warm-started from the mean target image sampled at each body's grid position, so the very first render already carries the coarse colour layout. Colours are clamped to `[-1, 1]` and optimised with a 4× learning rate; EMA of parameters, cosine learning-rate decay and resumable state are used. No neural network is involved at any stage.
 
 ```bash
 python train.py --steps 4000 --batch 16 --lr 2e-3
@@ -53,7 +55,7 @@ Dataset layout: `data/selected.json` (per-instruction manifest), `data/raw/<inst
 
 ## Multi-tag conditioning
 
-`config.TAGS` defines 32 tags: `InferX`, `meme`, `mc`, plus content tags such as `cat_ears`, `cat_tail`, `cat_girl`, `animal_ears`, `1girl`, `solo`, `long_hair`, `smile`, `blush`, `bed`, `phone`, `pillow`, `indoors`, `window`, `minecraft`, `scenery`, `landscape`, `outdoors`, `sky`, `cherry_blossoms`, `flower`, `tree`, `sunset`, `night`, `water`, `mountain`, `building`, `food`, `illustration`.
+`config.TAGS` defines 64 tags: `InferX`, `meme`, `mc` plus 61 content tags — `cat_ears`, `cat_tail`, `cat_girl`, `animal_ears`, `tail`, `1girl`, `1boy`, `solo`, `multiple_girls`, `long_hair`, `short_hair`, `blush`, `smile`, `open_mouth`, `closed_mouth`, `closed_eyes`, `looking_at_viewer`, `blue_eyes`, `red_eyes`, `green_eyes`, `purple_eyes`, `yellow_eyes`, `black_hair`, `blonde_hair`, `brown_hair`, `pink_hair`, `grey_hair`, `shirt`, `long_sleeves`, `dress`, `skirt`, `jacket`, `gloves`, `hat`, `ribbon`, `bow`, `hair_ornament`, `frills`, `bed`, `phone`, `pillow`, `indoors`, `window`, `holding`, `food`, `simple_background`, `white_background`, `minecraft`, `scenery`, `landscape`, `outdoors`, `sky`, `cherry_blossoms`, `flower`, `tree`, `sunset`, `night`, `water`, `mountain`, `building`, `illustration`.
 
 ```bash
 python generate.py --all                          # default tag sets for InferX / meme / mc
@@ -89,7 +91,7 @@ python -m gra.weights to-native checkpoints/universe.graw checkpoints/native
 `native/` implements the complete inference path in C++/Vulkan with two compute shaders:
 
 - `nbody.comp` — the `T_phys`-step N-body rollout of the K bodies;
-- `render.comp` — per-pixel gravitational weights, colour blending and background colour.
+- `render.comp` — per-pixel gravitational weights with per-body radius, anisotropic ellipse, rotation and potential steepness, colour blending and background colour (5 storage buffers).
 
 Multi-tag conditioning blends the per-tag body parameters and colours on the host before dispatch. No neural shader (conv/GroupNorm/FiLM) exists in the backend.
 
@@ -152,7 +154,7 @@ python train.py --steps 4000 --batch 16 --lr 2e-3
 
 ## Known limitations
 
-- 64×64 resolution; each image is a blend of `K=48` gravitational colour blobs, so fine detail is limited.
+- 64×64 resolution; each image is a blend of `K=128` gravitational colour ellipses, so fine detail is still limited.
 - Multi-tag combinations rely on linear blending of per-tag body parameters; unseen combinations generalise through that blend only.
 - The Vulkan backend implements rendering; parameter fitting runs in Python/PyTorch autograd.
 
